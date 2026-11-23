@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.2.0
+# Real Anki backend, used only by tests to import the generated .apkg into a collection
+anki==26.9.4

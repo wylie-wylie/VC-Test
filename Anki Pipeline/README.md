@@ -1,0 +1,90 @@
+# Anki Pipeline — lecture PDF → Anki deck
+
+Upload a lecture PDF, a vision LLM turns every slide (text **and** rendered image) into active-recall
+cards following the card-writing rules in `anki_pipeline/prompts.py`, you review/edit, and download an
+`.apkg` that imports into Anki with images, formatting and note types included.
+
+## Run
+
+```bash
+cd ~/Desktop/"Anki Pipeline"
+cp .env.example .env          # then put your key in .env
+.venv/bin/streamlit run app.py   # or double-click "Anki Pipeline.command"
+```
+
+Fresh setup: `python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt`
+(Python ≥ 3.9; Tesseract optional: `brew install tesseract`).
+
+Headless: `.venv/bin/python -m anki_pipeline.cli lecture.pdf -o lecture.apkg --deck "BME 300::Lecture 7"`
+(`--slides 3-8 --regenerate` to redo some slides, `--provider offline` to try without a key).
+
+Tests: `.venv/bin/python -m pytest -q`
+
+## API keys
+
+Keys are read only from environment variables (`.env` is loaded automatically and is git-ignored):
+
+| Provider | Variable | Default model |
+|---|---|---|
+| Google Gemini (default) | `GEMINI_API_KEY` | `gemini-2.5-pro` |
+| OpenAI | `OPENAI_API_KEY` | `gpt-4.1` |
+| Offline demo | — | heuristic, no AI; for trying the app only |
+
+Other knobs (`ANKI_PIPELINE_*`) are listed in `.env.example`.
+
+## Using it
+
+1. **Upload** a PDF; it is rendered at 200 DPI and its text extracted (OCR for image-only slides).
+2. **Generate**: one request per slide by default, with the slide image, extracted text and
+   neighbouring-slide context. Each slide is saved as soon as it finishes; on failure, press Generate
+   again to retry only the missing slides. Re-uploading the same PDF resumes.
+3. **Review & edit**: per-slide view with the slide image, editable cards, add/delete, regenerate one
+   slide, and malformed cards (shown with the validation error and raw JSON, fixable in place).
+4. **Coverage**: every slide's status, skipped items and warnings (e.g. numbers on the slide that
+   appear in no card).
+5. **Image occlusion**: candidates with mask previews and a numeric mask editor.
+6. **Export**: build and download the `.apkg` (plus an occlusion-task JSON if any).
+
+**Import into Anki:** File → Import… → pick the `.apkg`. Note types are created automatically.
+Notes are tagged `<deck>::slide_NNN`; re-importing an updated deck updates the same notes.
+
+## Layout
+
+```
+app.py                     Streamlit UI
+anki_pipeline/
+  config.py                env settings, provider/model lists
+  models.py                Pydantic schemas (cards, image refs, occlusion targets, coverage)
+  pdf_extract.py           PyMuPDF render + text + word boxes
+  ocr.py                   optional Tesseract
+  images.py                crops, content-hash dedupe, stable media names, mask previews
+  prompts.py               system prompt (rules A–J) and per-slide prompts
+  ai_client.py             Gemini / OpenAI / offline clients, error classification, backoff
+  parsing.py               JSON extraction/repair, card normalisation, malformed-card capture
+  validation.py            card checks, cloze syntax, coverage report
+  generator.py             chunking, retries, repair turns, per-slide persistence
+  occlusion.py             label location (PDF text → OCR), mask validation, IO field format
+  packaging.py             genanki note types + deck building
+  job.py                   per-PDF working directory, resume, cleanup
+  cli.py                   headless runner
+tests/                     fixture PDF builder + 38 tests (incl. real Anki import)
+```
+
+## Note types
+
+`Lecture Basic`, `Lecture Basic+Reversed`, `Lecture Cloze` (native cloze), `Lecture Sequence`
+(numbered steps on the back), and `Image Occlusion (Anki Pipeline)` — a copy of Anki's stock Image
+Occlusion note type (Anki ≥ 23.10) flagged with `originalStockKind = 6`.
+
+## Image occlusion status
+
+* The AI flags occlusion candidates and names the labels to hide. Each label is located from the PDF's
+  own word boxes (exact for vector text), then by Tesseract OCR for labels inside raster images. If the
+  AI's crop clipped a label, the crop is widened automatically.
+* A candidate whose masks were all located (or set by you) is exported as a **native Anki IO note**,
+  one card per mask. Verified by importing into a real Anki 26.9 collection via the `anki` package:
+  the note type is recognised as Image Occlusion, Anki's own IO parser reads the masks, and the cards
+  render with masks. Not yet checked by eye in the Anki desktop reviewer or the IO editor.
+* Candidates with missing masks become tasks (`*_occlusion_tasks.json`) plus an optional fallback basic
+  card listing the labels with the image; nothing blocks the rest of the deck.
+* AI-guessed boxes are not exported unless you tick the sidebar option (tagged `io_check_masks`).

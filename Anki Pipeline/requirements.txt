@@ -1,0 +1,9 @@
+pymupdf==1.28.2
+pillow==12.3.0
+genanki==0.13.1
+pydantic==2.14.4
+streamlit==1.65.0
+google-genai==2.33.0
+openai==3.57.0
+python-dotenv==1.2.4
+pytesseract==0.3.13
