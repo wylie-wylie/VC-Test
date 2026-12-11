@@ -7,7 +7,7 @@ import pytest
 
 from anki_pipeline import ocr
 from anki_pipeline.generator import Generator
-from anki_pipeline.packaging import DeckOptions, build_deck
+from anki_pipeline.packaging import DeckOptions, build_combined_deck, build_deck
 from conftest import ScriptedClient, response_for
 
 
@@ -75,6 +75,30 @@ def test_tasks_mode_exports_fallback_cards_and_tasks(job, settings, tmp_path):
     task = tasks[0]
     assert task["image"] in report.media_files and len(task["targets"]) == 4
     assert (path.parent / "deck_occlusion_tasks.json").exists()
+
+
+def test_combined_deck_packages_multiple_lectures(job, settings, tmp_path):
+    Generator(job, ScriptedClient([response_for(n) for n in (1, 2, 3, 4)]), settings).run()
+    results = job.load_results()
+    _, single_report, _ = build_deck(
+        job.slides,
+        results,
+        tmp_path / "out" / "one.apkg",
+        tmp_path / "media_one",
+        DeckOptions("BME 300::Renal Fixture"),
+    )
+    path, report, _tasks = build_combined_deck(
+        [
+            (job.slides, results, tmp_path / "media_a", DeckOptions("BME 300::Renal Fixture")),
+            (job.slides, results, tmp_path / "media_b", DeckOptions("BME 300::Other Lecture")),
+        ],
+        tmp_path / "out" / "combined.apkg",
+    )
+    assert path.exists()
+    assert sum(report.notes_by_type.values()) == 2 * sum(single_report.notes_by_type.values())
+    names, _, _, notes, _ = _read_apkg(path, tmp_path / "combined_read")
+    assert "collection.anki2" in names
+    assert len(notes) == sum(report.notes_by_type.values())
 
 
 def test_imports_into_real_anki_collection(job, settings, tmp_path):

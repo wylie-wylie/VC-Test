@@ -55,17 +55,23 @@ Other knobs (`ANKI_PIPELINE_*`) are listed in `.env.example`.
 
 ## Using it
 
-1. **Upload** a PDF; it is rendered at 200 DPI and its text extracted (OCR for image-only slides).
+1. **Upload** one or more lecture PDFs; each is rendered at 200 DPI with text extracted (OCR for
+   image-only slides). Progress is shown per file. Each PDF keeps its own on-disk job (content hash),
+   so switching or adding files does not wipe another lecture's cards.
 2. **Generate**: one request per slide by default, with the slide image, extracted text and
    neighbouring-slide context. Each slide is saved as soon as it finishes; on failure, press Generate
-   again to retry only the missing slides. Re-uploading the same PDF resumes.
+   again to retry only the missing slides. Re-uploading the same PDF resumes. With multiple PDFs,
+   pick the **Active lecture** for review/IO, or use **Generate pending for all PDFs**.
 3. **Review & edit**: per-slide view with the slide image, editable cards, add/delete, regenerate one
    slide, and malformed cards (shown with the validation error and raw JSON, fixable in place).
 4. **Coverage**: every slide's status, skipped items and warnings (e.g. numbers on the slide that
    appear in no card).
 5. **Image occlusion**: candidates with a visual mask editor (draw / drag / resize boxes on the
    slide image, edit labels, add/delete) plus a numeric fallback. Save canvas masks before export.
-6. **Export**: build and download the `.apkg` (plus an occlusion-task JSON if any).
+   The editor applies to the active lecture only.
+6. **Export**: one `.apkg` per PDF by default (named from the filename stem). With multiple uploads
+   you can optionally also build a **combined** `.apkg` (one package containing one Anki deck per
+   lecture). Occlusion-task JSON is included when relevant.
 
 **Import into Anki:** File → Import… → pick the `.apkg`. Note types are created automatically.
 Notes are tagged `<deck>::slide_NNN`; re-importing an updated deck updates the same notes.

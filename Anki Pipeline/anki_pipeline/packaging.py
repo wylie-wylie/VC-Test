@@ -5,7 +5,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import genanki
 
@@ -182,14 +182,14 @@ def _context(card: Card, by_id: Dict[str, Card]) -> str:
     return ""
 
 
-def build_deck(
+def assemble_deck(
     slides: List[SlideInfo],
     results: Dict[int, SlideResult],
-    out_path: Path,
     media_dir: Path,
     options: DeckOptions,
     max_px: int = 1600,
-) -> Tuple[Path, DeckReport, List[dict]]:
+) -> Tuple[genanki.Deck, DeckReport, List[dict], List[Path]]:
+    """Build one genanki Deck + report/tasks/media paths (no .apkg write)."""
     slide_map = {s.number: s for s in slides}
     deck = genanki.Deck(_stable_id("deck:" + options.deck_name), options.deck_name)
     registry = MediaRegistry(media_dir, options.deck_name, max_px=max_px)
@@ -250,14 +250,77 @@ def build_deck(
             deck.add_note(note)
             count(card.card_type.value)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    package = genanki.Package(deck)
-    package.media_files = [str(p) for p in registry.files]
-    package.write_to_file(str(out_path))
     report.media_files = [p.name for p in registry.files]
     report.occlusion_tasks = len(tasks)
+    return deck, report, tasks, list(registry.files)
+
+
+def _write_package(
+    decks: List[genanki.Deck],
+    media_files: List[Path],
+    out_path: Path,
+    tasks: List[dict],
+) -> Path:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Dedupe by basename so Anki media map stays unique.
+    seen: Dict[str, Path] = {}
+    for path in media_files:
+        seen.setdefault(path.name, path)
+    package = genanki.Package(decks if len(decks) > 1 else decks[0])
+    package.media_files = [str(p) for p in seen.values()]
+    package.write_to_file(str(out_path))
     (out_path.parent / (out_path.stem + "_occlusion_tasks.json")).write_text(json.dumps(tasks, indent=1))
+    return out_path
+
+
+def _merge_reports(parts: Sequence[DeckReport]) -> DeckReport:
+    merged = DeckReport()
+    for report in parts:
+        for kind, n in report.notes_by_type.items():
+            merged.notes_by_type[kind] = merged.notes_by_type.get(kind, 0) + n
+        merged.skipped_cards.extend(report.skipped_cards)
+        merged.media_files.extend(report.media_files)
+        merged.occlusion_notes += report.occlusion_notes
+        merged.occlusion_tasks += report.occlusion_tasks
+    # Unique media names for the combined report.
+    merged.media_files = sorted(set(merged.media_files))
+    return merged
+
+
+def build_deck(
+    slides: List[SlideInfo],
+    results: Dict[int, SlideResult],
+    out_path: Path,
+    media_dir: Path,
+    options: DeckOptions,
+    max_px: int = 1600,
+) -> Tuple[Path, DeckReport, List[dict]]:
+    deck, report, tasks, media = assemble_deck(slides, results, media_dir, options, max_px=max_px)
+    _write_package([deck], media, out_path, tasks)
     return out_path, report, tasks
+
+
+def build_combined_deck(
+    parts: Sequence[Tuple[List[SlideInfo], Dict[int, SlideResult], Path, DeckOptions]],
+    out_path: Path,
+    max_px: int = 1600,
+) -> Tuple[Path, DeckReport, List[dict]]:
+    """One .apkg with a genanki Deck per lecture (Anki shows them as separate decks)."""
+    if not parts:
+        raise ValueError("build_combined_deck requires at least one lecture")
+    decks: List[genanki.Deck] = []
+    media: List[Path] = []
+    reports: List[DeckReport] = []
+    all_tasks: List[dict] = []
+    for slides, results, media_dir, options in parts:
+        deck, report, tasks, files = assemble_deck(slides, results, media_dir, options, max_px=max_px)
+        decks.append(deck)
+        media.extend(files)
+        reports.append(report)
+        all_tasks.extend(tasks)
+    merged = _merge_reports(reports)
+    _write_package(decks, media, out_path, all_tasks)
+    return out_path, merged, all_tasks
 
 
 def _common_fields(card: Card, by_id: Dict[str, Card], source: str, registry: MediaRegistry, slides: Dict[int, SlideInfo]) -> Dict[str, str]:
