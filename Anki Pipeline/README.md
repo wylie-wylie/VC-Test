@@ -26,7 +26,7 @@ Keys are read only from environment variables (`.env` is loaded automatically an
 
 | Provider | Variable | Default model |
 |---|---|---|
-| Google Gemini (default) | `GEMINI_API_KEY` | `gemini-2.5-pro` |
+| Google Gemini (default) | `GEMINI_API_KEY` | `gemini-3.8-flash` |
 | OpenAI | `OPENAI_API_KEY` | `gpt-4.1` |
 | Offline demo | — | heuristic, no AI; for trying the app only |
 
