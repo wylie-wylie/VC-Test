@@ -1,6 +1,10 @@
 import pytest
 
 from anki_pipeline import ocr, occlusion
+from anki_pipeline.canvas_editor import (
+    fabric_drawing_from_targets,
+    targets_from_canvas_json,
+)
 from anki_pipeline.generator import Generator
 from anki_pipeline.models import OcclusionTarget
 from conftest import ScriptedClient, response_for
@@ -49,6 +53,37 @@ def test_mask_validation():
     assert any("overlap" in e for e in occlusion.mask_errors(dup))
     huge = [OcclusionTarget(label="x", bbox=[0.0, 0.0, 0.9, 0.9])]
     assert occlusion.mask_errors(huge)
+    title = [OcclusionTarget(label="Nephron", bbox=[0.1, 0.02, 0.4, 0.08], source="ai")]
+    assert any("title band" in e for e in occlusion.mask_errors(title))
+    missing = [OcclusionTarget(label="z", bbox=None)]
+    assert any("unmatched" in e for e in occlusion.mask_errors(missing))
+
+
+def test_find_label_rejects_title_band_when_better_exists():
+    words = [
+        (0.10, 0.02, 0.40, 0.08, "Glomerulus"),  # title-band decoy
+        (0.20, 0.55, 0.35, 0.60, "Glomerulus"),  # real label
+    ]
+    box = occlusion.find_label("Glomerulus", words)
+    assert box is not None
+    assert box[1] > 0.4
+
+
+def test_find_label_rejects_title_only_match():
+    words = [(0.10, 0.02, 0.50, 0.09, "The"), (0.52, 0.02, 0.80, 0.09, "Nephron")]
+    assert occlusion.find_label("The Nephron", words) is None
+
+
+def test_suspicious_ai_box_dropped(job, settings):
+    card = _io_card(job, settings, 3)
+    # Replace with a title-band AI guess and no PDF words so matching cannot rescue it.
+    card.occlusion_targets = [
+        OcclusionTarget(label="Made-up structure", bbox=[0.05, 0.01, 0.55, 0.10], source="ai")
+    ]
+    occlusion.resolve_card(card, [], job)
+    assert card.occlusion_targets[0].bbox is None
+    assert "Made-up" in card.extra_fields.get("io_dropped", "")
+    assert card.extra_fields["io_status"] == "needs_masks"
 
 
 def test_occlusion_field_format():
@@ -56,3 +91,19 @@ def test_occlusion_field_format():
     field = occlusion.occlusion_field(targets)
     assert field.startswith("{{c1::image-occlusion:rect:left=0.1000:top=0.2000:width=0.3000:height=0.1000:oi=1}}")
     assert "{{c2::image-occlusion:rect:left=0.5000" in field
+
+
+def test_canvas_round_trip_boxes():
+    targets = [
+        OcclusionTarget(label="Glomerulus", bbox=[0.2, 0.4, 0.35, 0.48], source="pdf_text"),
+        OcclusionTarget(label="Loop of Henle", bbox=[0.5, 0.6, 0.7, 0.68], source="ocr"),
+    ]
+    drawing = fabric_drawing_from_targets(targets, 800, 450)
+    assert len(drawing["objects"]) == 2
+    assert drawing["objects"][0]["label"] == "Glomerulus"
+    restored = targets_from_canvas_json(drawing, 800, 450)
+    assert len(restored) == 2
+    assert restored[0].label == "Glomerulus"
+    assert restored[0].source == "manual"
+    assert restored[0].bbox[0] == pytest.approx(0.2, abs=0.001)
+    assert restored[1].bbox[2] == pytest.approx(0.7, abs=0.001)

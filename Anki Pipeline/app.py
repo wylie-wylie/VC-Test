@@ -15,6 +15,12 @@ from anki_pipeline.images import draw_masks, load_reference_image
 from anki_pipeline.job import Job, cleanup_old_jobs
 from anki_pipeline.models import Card, CardType, OcclusionTarget, SlideResult
 from anki_pipeline import occlusion
+from anki_pipeline.canvas_editor import (
+    canvas_size,
+    fabric_drawing_from_targets,
+    load_st_canvas,
+    targets_from_canvas_json,
+)
 from anki_pipeline.packaging import DeckOptions, build_deck
 from anki_pipeline.parsing import _normalise_card
 from anki_pipeline.validation import card_errors, coverage_report
@@ -327,55 +333,147 @@ with tab_io:
     io_cards = [(results[n], c) for n in sorted(results) for c in results[n].cards if c.card_type == CardType.image_occlusion]
     flagged_visuals = [(n, v) for n, r in sorted(results.items()) for v in r.visuals if v.decision == "occlude"]
     st.write(f"**{len(io_cards)}** image-occlusion candidate(s); AI flagged **{len(flagged_visuals)}** visual(s) for occlusion.")
-    st.caption("ready = every mask located from PDF text, OCR or set by you · ai_boxes = some masks are AI guesses · needs_masks = some labels not located. "
-               "Masks are fractions (0–1) of the image shown.")
+    st.caption(
+        "ready = every mask located from PDF text, OCR or set by you · ai_boxes = some masks are AI guesses · "
+        "needs_masks = some labels not located. Use the visual editor to draw, drag, resize, relabel, add or delete masks; "
+        "Save canvas masks writes them into the export pipeline."
+    )
+    try:
+        st_canvas = load_st_canvas()
+        canvas_ok = True
+    except Exception as exc:
+        st_canvas = None
+        canvas_ok = False
+        st.warning(f"Visual canvas unavailable ({exc}). Numeric editor still works — install with "
+                   "`.venv/bin/pip install -r requirements.txt`.")
+
     for result, card in io_cards:
         status = card.extra_fields.get("io_status") or occlusion.io_status(card)
         with st.expander(f"Slide {card.source_slide} · {card.id} · {card.front} · {status}", expanded=status != "ready"):
             ref = card.image_references[0]
-            with load_reference_image(ref, slide_map) as im:
-                boxes = [t.bbox for t in card.occlusion_targets if t.bbox]
-                st.image(draw_masks(im, boxes), width="stretch")
             key = f"io-{card.id}-{rev(result.slide_number)}"
-            with st.form(f"form-{key}"):
-                new_targets: List[OcclusionTarget] = []
-                for i, t in enumerate(card.occlusion_targets):
-                    cc = st.columns([3, 1, 1, 1, 1, 1])
-                    label = cc[0].text_input("Label", t.label, key=f"{key}-l{i}")
-                    b = t.bbox or [0.0, 0.0, 0.0, 0.0]
-                    vals = [cc[j + 1].number_input(nm, 0.0, 1.0, float(b[j]), 0.005, format="%.3f", key=f"{key}-{nm}{i}")
-                            for j, nm in enumerate(("x0", "y0", "x1", "y1"))]
-                    keep = cc[5].checkbox("keep", True, key=f"{key}-k{i}")
-                    if not keep:
-                        continue
-                    changed = t.bbox is None and any(vals) or (t.bbox and [round(v, 4) for v in vals] != t.bbox)
-                    try:
-                        bbox = vals if (vals[2] - vals[0] > 0.005 and vals[3] - vals[1] > 0.005) else None
-                        nt = OcclusionTarget(label=label, bbox=bbox, source="manual" if changed else t.source)
-                    except Exception:
-                        nt = OcclusionTarget(label=label, bbox=None)
-                    new_targets.append(nt)
-                add_label = st.text_input("Add target label", key=f"{key}-new")
-                if st.form_submit_button("Save masks"):
-                    if add_label.strip():
-                        new_targets.append(OcclusionTarget(label=add_label.strip()))
-                    card.occlusion_targets = new_targets
-                    card.edited = True
-                    card.extra_fields["io_status"] = occlusion.io_status(card)
-                    job.save_result(result)
-                    bump(result.slide_number)
-                    st.rerun()
+            dropped = card.extra_fields.get("io_dropped")
+            missing = card.extra_fields.get("io_missing")
+            if dropped:
+                st.info(f"Dropped suspicious auto boxes: {dropped}")
+            if missing:
+                st.warning(f"Unmatched labels: {missing}")
+            if card.extra_fields.get("io_warnings"):
+                st.caption(card.extra_fields["io_warnings"])
+
+            with load_reference_image(ref, slide_map) as im:
+                preview = draw_masks(im, [t.bbox for t in card.occlusion_targets if t.bbox])
+                if canvas_ok and st_canvas is not None:
+                    cw, ch = canvas_size(im.width, im.height)
+                    mode = st.radio(
+                        "Canvas tool",
+                        ["rect", "transform"],
+                        format_func=lambda m: {
+                            "rect": "Draw new box",
+                            "transform": "Move / resize (select a box)",
+                        }[m],
+                        horizontal=True,
+                        key=f"{key}-mode",
+                    )
+                    new_label = st.text_input(
+                        "Label for next drawn box",
+                        value="",
+                        key=f"{key}-draw-label",
+                        placeholder="e.g. Glomerulus",
+                    )
+                    canvas_result = st_canvas(
+                        fill_color="rgba(230, 80, 60, 0.35)",
+                        stroke_width=2,
+                        stroke_color="#e6503c",
+                        background_image=im,
+                        update_streamlit=True,
+                        height=ch,
+                        width=cw,
+                        drawing_mode=mode,
+                        initial_drawing=fabric_drawing_from_targets(card.occlusion_targets, cw, ch),
+                        display_toolbar=True,
+                        key=f"{key}-canvas",
+                    )
+                    c_save, c_auto = st.columns(2)
+                    if c_save.button("Save canvas masks", type="primary", key=f"{key}-save-canvas"):
+                        fallback = [t.label for t in card.occlusion_targets]
+                        drawn = targets_from_canvas_json(
+                            canvas_result.json_data if canvas_result else None,
+                            cw,
+                            ch,
+                            fallback_labels=fallback,
+                            default_label=(new_label.strip() or "label"),
+                        )
+                        # Preserve unmatched label-only targets the user still wants, unless canvas cleared everything intentionally.
+                        unmatched = [OcclusionTarget(label=t.label, bbox=None, source=t.source)
+                                     for t in card.occlusion_targets if t.bbox is None]
+                        # If the canvas has boxes, those are authoritative geometry; merge labels from drawn.
+                        if drawn:
+                            card.occlusion_targets = drawn
+                        elif unmatched:
+                            card.occlusion_targets = unmatched
+                        else:
+                            card.occlusion_targets = []
+                        # Attach any typed new label that has no box yet.
+                        if new_label.strip() and all(t.label != new_label.strip() for t in card.occlusion_targets):
+                            card.occlusion_targets.append(OcclusionTarget(label=new_label.strip()))
+                        card.edited = True
+                        card.extra_fields["io_status"] = occlusion.io_status(card)
+                        card.extra_fields.pop("io_dropped", None)
+                        job.save_result(result)
+                        bump(result.slide_number)
+                        st.rerun()
+                    if c_auto.button("Re-run automatic label matching", key=f"{key}-auto"):
+                        for t in card.occlusion_targets:
+                            if t.source != "manual":
+                                t.bbox = None
+                        occlusion.resolve_slide(result, job)
+                        job.save_result(result)
+                        bump(result.slide_number)
+                        st.rerun()
+                else:
+                    st.image(preview, width="stretch")
+                    if st.button("Re-run automatic label matching", key=f"{key}-auto"):
+                        for t in card.occlusion_targets:
+                            if t.source != "manual":
+                                t.bbox = None
+                        occlusion.resolve_slide(result, job)
+                        job.save_result(result)
+                        bump(result.slide_number)
+                        st.rerun()
+
+            with st.expander("Label list / numeric fallback", expanded=not canvas_ok):
+                with st.form(f"form-{key}"):
+                    new_targets: List[OcclusionTarget] = []
+                    for i, t in enumerate(card.occlusion_targets):
+                        cc = st.columns([3, 1, 1, 1, 1, 1])
+                        label = cc[0].text_input("Label", t.label, key=f"{key}-l{i}")
+                        b = t.bbox or [0.0, 0.0, 0.0, 0.0]
+                        vals = [cc[j + 1].number_input(nm, 0.0, 1.0, float(b[j]), 0.005, format="%.3f", key=f"{key}-{nm}{i}")
+                                for j, nm in enumerate(("x0", "y0", "x1", "y1"))]
+                        keep = cc[5].checkbox("keep", True, key=f"{key}-k{i}")
+                        if not keep:
+                            continue
+                        changed = t.bbox is None and any(vals) or (t.bbox and [round(v, 4) for v in vals] != t.bbox)
+                        try:
+                            bbox = vals if (vals[2] - vals[0] > 0.005 and vals[3] - vals[1] > 0.005) else None
+                            nt = OcclusionTarget(label=label, bbox=bbox, source="manual" if changed else t.source)
+                        except Exception:
+                            nt = OcclusionTarget(label=label, bbox=None)
+                        new_targets.append(nt)
+                    add_label = st.text_input("Add target label", key=f"{key}-new")
+                    if st.form_submit_button("Save masks"):
+                        if add_label.strip():
+                            new_targets.append(OcclusionTarget(label=add_label.strip()))
+                        card.occlusion_targets = new_targets
+                        card.edited = True
+                        card.extra_fields["io_status"] = occlusion.io_status(card)
+                        job.save_result(result)
+                        bump(result.slide_number)
+                        st.rerun()
             errs = occlusion.mask_errors(card.occlusion_targets)
             if errs:
                 st.warning("; ".join(errs))
-            if st.button("Re-run automatic label matching", key=f"{key}-auto"):
-                for t in card.occlusion_targets:
-                    if t.source != "manual":
-                        t.bbox = None
-                occlusion.resolve_slide(result, job)
-                job.save_result(result)
-                bump(result.slide_number)
-                st.rerun()
     if flagged_visuals:
         with st.expander("Visual decisions recorded by the AI"):
             for n, v in flagged_visuals:

@@ -63,7 +63,8 @@ Other knobs (`ANKI_PIPELINE_*`) are listed in `.env.example`.
    slide, and malformed cards (shown with the validation error and raw JSON, fixable in place).
 4. **Coverage**: every slide's status, skipped items and warnings (e.g. numbers on the slide that
    appear in no card).
-5. **Image occlusion**: candidates with mask previews and a numeric mask editor.
+5. **Image occlusion**: candidates with a visual mask editor (draw / drag / resize boxes on the
+   slide image, edit labels, add/delete) plus a numeric fallback. Save canvas masks before export.
 6. **Export**: build and download the `.apkg` (plus an occlusion-task JSON if any).
 
 **Import into Anki:** File → Import… → pick the `.apkg`. Note types are created automatically.
@@ -84,7 +85,8 @@ anki_pipeline/
   parsing.py               JSON extraction/repair, card normalisation, malformed-card capture
   validation.py            card checks, cloze syntax, coverage report
   generator.py             chunking, retries, repair turns, per-slide persistence
-  occlusion.py             label location (PDF text → OCR), mask validation, IO field format
+  occlusion.py             label location (PDF text → OCR), placement heuristics, mask validation
+  canvas_editor.py         Streamlit drawable-canvas helpers for the visual mask editor
   packaging.py             genanki note types + deck building
   job.py                   per-PDF working directory, resume, cleanup
   cli.py                   headless runner
@@ -99,9 +101,14 @@ Occlusion note type (Anki ≥ 23.10) flagged with `originalStockKind = 6`.
 
 ## Image occlusion status
 
-* The AI flags occlusion candidates and names the labels to hide. Each label is located from the PDF's
-  own word boxes (exact for vector text), then by Tesseract OCR for labels inside raster images. If the
-  AI's crop clipped a label, the crop is widened automatically.
+* The AI flags occlusion candidates and names **anatomy/histology/diagram labels** to hide (not slide
+  titles, headers, footers, or decorative text). Prompts ask for complete label coverage on labeled
+  figures. Each label is located from the PDF's own word boxes, then Tesseract OCR. Matching prefers
+  OCR/PDF boxes that are not in the top title band or oversized; suspicious AI boxes are dropped and
+  flagged (`io_dropped` / `io_missing`). If the AI's crop clipped a label, the crop is widened.
+* **Visual editor** (Image occlusion tab): draw new boxes, switch to Move/resize to drag handles,
+  edit labels in the list, Save canvas masks to persist into the `.apkg` export. Requires
+  `streamlit-drawable-canvas` (in `requirements.txt`).
 * A candidate whose masks were all located (or set by you) is exported as a **native Anki IO note**,
   one card per mask. Verified by importing into a real Anki 26.9 collection via the `anki` package:
   the note type is recognised as Image Occlusion, Anki's own IO parser reads the masks, and the cards

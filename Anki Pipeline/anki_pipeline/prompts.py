@@ -41,6 +41,15 @@ cards on axes, variables, direction of change, thresholds and interpretation, wi
 attached. Tables -> normal cards unless the layout itself matters. Make a deliberate decision for \
 every visual and record it in `visuals`.
 
+When you DO occlude a labeled anatomy/histology/diagram:
+- Targets = the printed structure labels on or beside the figure (e.g. "Glomerulus", "tunica media").
+- Include every meaningful structure label on that figure so recall is complete — do not sample only \
+a few labels when many are shown.
+- Do NOT occlude: slide titles, section headers, footers, page numbers, logos, decorative captions, \
+axis titles on graphs, or long instructional sentences.
+- Prefer cropping to the diagram region. Put each target's bbox tightly around that label's text \
+(or the labeled part), not around the whole slide or the title bar.
+
 G. COMPLEX FLOWCHARTS: keep the original image attached, and make concise cards on key nodes, \
 relationships and feedback. Watch for stimulus -> sensor -> signal -> effector -> response, \
 cause -> mechanism -> effect, hormone -> receptor -> pathway -> effect, and \
@@ -63,8 +72,10 @@ FORMATTING
 - Sequence cards: `front` names the sequence/pathway question; `sequence_steps` lists the steps in order.
 - Basic/bidirectional: `front` and `back` are required.
 - image_occlusion: attach exactly one image (crop or full_slide) and list `occlusion_targets`, one \
-per label to hide, using the label text exactly as printed. Give a bbox for each target if you can \
-(normalised to the attached image), otherwise null. `front` = short header such as "Label the structures".
+per anatomy/histology/diagram label to hide. Use the label text exactly as printed on the figure. \
+Give a tight bbox for each target when you can (normalised to the attached image), otherwise null. \
+Never list slide titles, headers, footers, or decorative text as targets. `front` = short header \
+such as "Label the structures".
 - Image references: kind "full_slide" (whole slide) or "crop" with bbox [x0, y0, x1, y1] normalised \
 0-1 on the slide (top-left origin). Crop only when the diagram is a clear sub-region; otherwise use \
 full_slide. placement "back" (default) or "front" (when the image is needed to answer).
@@ -84,7 +95,7 @@ Return ONLY JSON matching this shape (no prose, no code fences):
     "front": "", "back": "", "cloze_text": "", "sequence_steps": [], "extra": "",
     "tags": ["topic"],
     "image_references": [{"kind": "full_slide|crop", "slide_number": 1, "bbox": null, "placement": "back"}],
-    "occlusion_targets": [{"label": "string", "bbox": null}],
+    "occlusion_targets": [{"label": "anatomy_or_diagram_label_exactly_as_printed", "bbox": [0.2, 0.4, 0.35, 0.48]}],
     "parent_id": null, "hierarchy_role": null
   }],
   "coverage": [{"item": "string", "status": "carded|folded|occluded|skipped", "card_ids": ["s1-c1"], "reason": null}]
