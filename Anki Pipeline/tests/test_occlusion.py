@@ -107,3 +107,25 @@ def test_canvas_round_trip_boxes():
     assert restored[0].source == "manual"
     assert restored[0].bbox[0] == pytest.approx(0.2, abs=0.001)
     assert restored[1].bbox[2] == pytest.approx(0.7, abs=0.001)
+
+
+def test_image_to_url_compat_accepts_legacy_width_int():
+    """Canvas 0.9.3 passes width as an int; Streamlit 1.65 needs LayoutConfig."""
+    from PIL import Image
+
+    from anki_pipeline.canvas_editor import image_to_url_compat, load_st_canvas, patch_streamlit_image_to_url
+
+    im = Image.new("RGB", (64, 32), color=(200, 40, 40))
+    url = image_to_url_compat(im, 64, True, "RGB", "PNG", "test-canvas-bg")
+    assert isinstance(url, str) and url
+    # Outside a live Streamlit media session this falls back to a data URL.
+    assert url.startswith("data:image/") or url.startswith("/")
+
+    patch_streamlit_image_to_url()
+    import streamlit.elements.image as st_image
+
+    assert st_image.image_to_url is image_to_url_compat
+    # Exercise the same call path streamlit-drawable-canvas uses.
+    again = st_image.image_to_url(im, 120, True, "RGB", "PNG", "drawable-canvas-bg-x")
+    assert again.startswith("data:image/") or again.startswith("/")
+    load_st_canvas()  # import must succeed after patch

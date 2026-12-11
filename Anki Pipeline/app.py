@@ -17,6 +17,7 @@ from anki_pipeline.models import Card, CardType, OcclusionTarget, SlideResult
 from anki_pipeline import occlusion
 from anki_pipeline.canvas_editor import (
     canvas_size,
+    ensure_pil_rgb,
     fabric_drawing_from_targets,
     load_st_canvas,
     targets_from_canvas_json,
@@ -364,7 +365,8 @@ with tab_io:
             with load_reference_image(ref, slide_map) as im:
                 preview = draw_masks(im, [t.bbox for t in card.occlusion_targets if t.bbox])
                 if canvas_ok and st_canvas is not None:
-                    cw, ch = canvas_size(im.width, im.height)
+                    bg = ensure_pil_rgb(im)
+                    cw, ch = canvas_size(bg.width, bg.height)
                     mode = st.radio(
                         "Canvas tool",
                         ["rect", "transform"],
@@ -385,7 +387,7 @@ with tab_io:
                         fill_color="rgba(230, 80, 60, 0.35)",
                         stroke_width=2,
                         stroke_color="#e6503c",
-                        background_image=im,
+                        background_image=bg,
                         update_streamlit=True,
                         height=ch,
                         width=cw,
