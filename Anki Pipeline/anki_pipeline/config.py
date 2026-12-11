@@ -23,6 +23,10 @@ PROVIDER_MODELS: Dict[str, List[str]] = {
 PROVIDER_KEY_ENV = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "offline": ""}
 
 
+def _truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _int(name: str, default: int) -> int:
     try:
         return int(os.environ.get(name, default))
@@ -60,4 +64,35 @@ class Settings:
 
     def api_key(self) -> str:
         env = PROVIDER_KEY_ENV.get(self.provider, "")
-        return os.environ.get(env, "") if env else ""
+        return (os.environ.get(env, "") if env else "").strip()
+
+    def google_cloud_project(self) -> str:
+        return (
+            os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+            or os.environ.get("GCLOUD_PROJECT", "").strip()
+        )
+
+    def google_cloud_location(self) -> str:
+        return os.environ.get("GOOGLE_CLOUD_LOCATION", "").strip() or "global"
+
+    def gemini_force_adc(self) -> bool:
+        """True when GEMINI_USE_ADC (or GOOGLE_GENAI_USE_ADC) forces ADC over an API key."""
+        return _truthy("GEMINI_USE_ADC") or _truthy("GOOGLE_GENAI_USE_ADC")
+
+    def gemini_use_adc(self) -> bool:
+        """Use Application Default Credentials for Gemini (Vertex AI path).
+
+        ADC is used when ``GEMINI_USE_ADC=1`` (forced), or when ``GEMINI_API_KEY`` is
+        unset/empty. An API key is preferred when set and ADC is not forced.
+        """
+        if self.provider != "gemini":
+            return False
+        if self.gemini_force_adc():
+            return True
+        return not bool(self.api_key())
+
+    def gemini_auth_mode(self) -> str:
+        """Human-readable Gemini auth mode: ``api_key``, ``adc``, or ``offline``/other."""
+        if self.provider != "gemini":
+            return self.provider
+        return "adc" if self.gemini_use_adc() else "api_key"

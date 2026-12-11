@@ -61,18 +61,71 @@ class BaseClient:
 class GeminiClient(BaseClient):
     name = "gemini"
 
-    def __init__(self, model: str, api_key: str, timeout_s: float = 180.0):
+    def __init__(
+        self,
+        model: str,
+        api_key: str = "",
+        timeout_s: float = 180.0,
+        *,
+        use_adc: bool = False,
+        project: str = "",
+        location: str = "global",
+    ):
         super().__init__(model, api_key, timeout_s)
-        if not api_key:
-            raise AIError("GEMINI_API_KEY is not set (add it to your environment or .env).")
+        self.use_adc = bool(use_adc) or not bool(api_key)
+        self.project = (project or "").strip()
+        self.location = (location or "").strip() or "global"
+        self.auth_mode = "adc" if self.use_adc else "api_key"
         try:
             from google import genai
             from google.genai import types
         except ImportError as exc:
             raise AIError("google-genai is not installed: pip install google-genai") from exc
         self._types = types
-        self._client = genai.Client(
-            api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
+        http_options = types.HttpOptions(timeout=int(timeout_s * 1000))
+        if self.use_adc:
+            self._client = self._client_from_adc(genai, http_options)
+        else:
+            if not api_key:
+                raise AIError("GEMINI_API_KEY is not set (add it to your environment or .env).")
+            self._client = genai.Client(api_key=api_key, http_options=http_options)
+
+    def _client_from_adc(self, genai, http_options):
+        """Build a Vertex AI google-genai Client via Application Default Credentials.
+
+        google-genai only accepts OAuth/ADC on the Vertex AI path (``vertexai=True``).
+        The Gemini Developer API still requires an API key.
+        """
+        try:
+            import google.auth
+        except ImportError as exc:
+            raise AIError("google-auth is not installed: pip install google-auth") from exc
+        try:
+            credentials, adc_project = google.auth.default(
+                scopes=["https://www.googleapis.com/auth/cloud-platform"]
+            )
+        except Exception as exc:
+            raise AIError(
+                "Gemini ADC credentials not found. Run:\n"
+                "  gcloud auth application-default login\n"
+                "Optionally set GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT), then retry. "
+                f"({type(exc).__name__})"
+            ) from exc
+        project = self.project or (adc_project or "").strip()
+        if not project:
+            raise AIError(
+                "Could not resolve a Google Cloud project for Gemini ADC. "
+                "Set GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT, or run "
+                "`gcloud auth application-default set-quota-project YOUR_PROJECT_ID`."
+            )
+        self.project = project
+        # Pass credentials explicitly so an env GEMINI_API_KEY cannot win over ADC.
+        return genai.Client(
+            vertexai=True,
+            credentials=credentials,
+            project=project,
+            location=self.location,
+            http_options=http_options,
         )
 
     def generate(self, system: str, turns: List[Turn]) -> AIResponse:
@@ -221,7 +274,8 @@ def _classify(exc: Exception, secret: str) -> AIError:
     if code == 429 or "429" in text or "resource_exhausted" in lowered or "rate limit" in lowered:
         return AIError(f"Rate limited / quota: {text}", retryable=True, retry_after=_retry_after(exc))
     if code in (401, 403) or "api key" in lowered or "permission" in lowered or "authentication" in lowered:
-        return AIError(f"Authentication failed - check your API key. {text}", retryable=False)
+        hint = "check your API key" if secret else "check ADC login, project access, and that Vertex AI API is enabled"
+        return AIError(f"Authentication failed - {hint}. {text}", retryable=False)
     if code == 404 or "not_found" in lowered or "notfound" in lowered:
         return AIError(f"Model not found - pick another model. {text}", retryable=False)
     if code == 400 or "invalid_argument" in lowered or "badrequest" in lowered:
@@ -263,7 +317,15 @@ def call_with_retries(
 def make_client(settings: Settings) -> BaseClient:
     model = settings.resolved_model()
     if settings.provider == "gemini":
-        return GeminiClient(model, settings.api_key(), settings.request_timeout_s)
+        use_adc = settings.gemini_use_adc()
+        return GeminiClient(
+            model,
+            "" if use_adc else settings.api_key(),
+            settings.request_timeout_s,
+            use_adc=use_adc,
+            project=settings.google_cloud_project(),
+            location=settings.google_cloud_location(),
+        )
     if settings.provider == "openai":
         return OpenAIClient(model, settings.api_key(), settings.request_timeout_s)
     if settings.provider == "offline":

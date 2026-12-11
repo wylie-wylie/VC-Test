@@ -67,6 +67,24 @@ with st.sidebar:
     key_env = PROVIDER_KEY_ENV[provider]
     if provider == "offline":
         st.warning("Offline demo turns text lines into simple cards. It cannot read images and is not a substitute for the AI.")
+    elif provider == "gemini":
+        if settings.gemini_auth_mode() == "adc":
+            project = settings.google_cloud_project() or "(resolved from ADC at request time)"
+            forced = " forced via GEMINI_USE_ADC" if settings.gemini_force_adc() else ""
+            st.info(
+                f"Auth mode: **Application Default Credentials** (Vertex AI){forced}. "
+                f"Project: `{project}` · location: `{settings.google_cloud_location()}`. "
+                "If calls fail, run `gcloud auth application-default login` and ensure "
+                "Vertex AI API is enabled for your user/project."
+            )
+            if settings.api_key() and settings.gemini_force_adc():
+                st.caption(f"{key_env} is set but ignored because ADC is forced.")
+            elif not settings.api_key():
+                st.caption(f"No {key_env}; will try ADC instead of failing early.")
+        elif settings.api_key():
+            st.success(f"Auth mode: **API key** (`{key_env}` found in environment)")
+        else:
+            st.warning(f"No {key_env}; generation will try Application Default Credentials.")
     elif settings.api_key():
         st.success(f"{key_env} found in environment")
     else:

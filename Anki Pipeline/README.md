@@ -8,7 +8,7 @@ cards following the card-writing rules in `anki_pipeline/prompts.py`, you review
 
 ```bash
 cd ~/Desktop/"Anki Pipeline"
-cp .env.example .env          # then put your key in .env
+cp .env.example .env          # then configure Gemini auth (key or ADC)
 .venv/bin/streamlit run app.py   # or double-click "Anki Pipeline.command"
 ```
 
@@ -20,15 +20,36 @@ Headless: `.venv/bin/python -m anki_pipeline.cli lecture.pdf -o lecture.apkg --d
 
 Tests: `.venv/bin/python -m pytest -q`
 
-## API keys
+## Auth (Gemini / OpenAI)
 
-Keys are read only from environment variables (`.env` is loaded automatically and is git-ignored):
+Credentials are read only from the environment (`.env` is loaded automatically and is git-ignored).
 
-| Provider | Variable | Default model |
+| Provider | Auth | Default model |
 |---|---|---|
-| Google Gemini (default) | `GEMINI_API_KEY` | `gemini-3.8-flash` |
+| Google Gemini (default) | `GEMINI_API_KEY` **or** Application Default Credentials | `gemini-3.8-flash` |
 | OpenAI | `OPENAI_API_KEY` | `gpt-4.1` |
 | Offline demo | — | heuristic, no AI; for trying the app only |
+
+### Gemini API key
+
+Set `GEMINI_API_KEY` in `.env`. Some Google orgs block API keys (`API Keys are Disallowed`); use ADC instead.
+
+### Gemini Application Default Credentials (ADC)
+
+When `GEMINI_API_KEY` is unset/empty, or when `GEMINI_USE_ADC=1`, the client uses ADC on the **Vertex AI** path (`google-genai` with `vertexai=True` — the Developer API still requires a key).
+
+```bash
+gcloud auth application-default login
+# optional but recommended:
+export GOOGLE_CLOUD_PROJECT=your-project-id   # GCLOUD_PROJECT also accepted
+# optional:
+# export GOOGLE_CLOUD_LOCATION=global
+# export GEMINI_USE_ADC=1                     # force ADC even if a key is set
+```
+
+Your org may still need **Vertex AI API** enabled for the user/project (and billing/quota that covers Gemini on Vertex). Key-based access uses the Generative Language API instead.
+
+The sidebar shows the active auth mode (`API key` vs `Application Default Credentials`) and does not hard-fail just because the key is missing.
 
 Other knobs (`ANKI_PIPELINE_*`) are listed in `.env.example`.
 
